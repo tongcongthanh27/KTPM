@@ -1,0 +1,325 @@
+x-mysql-service: &mysql-service
+  restart: unless-stopped
+  environment:
+    DB_HOST: mysql-db
+  depends_on:
+    base-image:
+      condition: service_completed_successfully
+    mysql-db:
+      condition: service_healthy
+
+x-api-healthcheck: &api-healthcheck
+  test: [ "CMD-SHELL", "python -c \"import socket; s=socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.settimeout(2); s.connect(('127.0.0.1', 8000)); s.close()\"" ]
+  interval: 15s
+  timeout: 5s
+  retries: 5
+
+services:
+  base-image:
+    build:
+      context: .
+      dockerfile: Dockerfile.base
+    image: bookstore-base:latest
+    command: [ "echo", "Base image built" ]
+
+  mysql-db:
+    image: mysql:8.0
+    container_name: bookstore-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: app_password
+      MYSQL_DATABASE: app_db
+      MYSQL_USER: app_user
+      MYSQL_PASSWORD: app_password
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql_init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ecom-postgres:
+    image: pgvector/pgvector:pg16
+    container_name: ecom-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ecom_db
+      POSTGRES_USER: ecom_user
+      POSTGRES_PASSWORD: ecom_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - ecom_postgres_data:/var/lib/postgresql/data
+      - ./e-com-service/db/init/001_pgvector.sql:/docker-entrypoint-initdb.d/001_pgvector.sql:ro
+      - ./search-service/db/init/001_search_products.sql:/docker-entrypoint-initdb.d/002_search_products.sql:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ecom_user -d ecom_db" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  neo4j:
+    image: neo4j:5.12-community
+    container_name: ecom-neo4j
+    restart: unless-stopped
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      - NEO4J_AUTH=neo4j/password
+      - NEO4J_PLUGINS=["apoc"]
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:alpine
+    container_name: ecom-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: ecom-qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/localhost/6333' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  search-api:
+    build:
+      context: ./search-service
+      dockerfile: Dockerfile
+    image: ecom-search-api:latest
+    container_name: search-service-api
+    restart: unless-stopped
+    command: uvicorn main:app --host 0.0.0.0 --port 8001 --workers 1
+    env_file:
+      - ./search-service/.env
+    environment:
+      POSTGRES_URL: postgresql://ecom_user:ecom_password@ecom-postgres:5432/ecom_db
+      REDIS_URL: redis://redis:6379/0
+      QDRANT_URL: http://qdrant:6333
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./search-service:/app
+    healthcheck:
+      test: [ "CMD-SHELL", "python -c \"import socket; s=socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.settimeout(2); s.connect(('127.0.0.1', 8001)); s.close()\"" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      base-image:
+        condition: service_completed_successfully
+      ecom-postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+
+  ecom-api:
+    build:
+      context: ./e-com-service
+      dockerfile: Dockerfile
+    image: ecom-api:latest
+    container_name: ecom-service-api
+    restart: unless-stopped
+    command: gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 120
+    env_file:
+      - ./e-com-service/.env
+    environment:
+      POSTGRES_URL: postgresql://ecom_user:ecom_password@ecom-postgres:5432/ecom_db
+      SEARCH_SERVICE_URL: http://search-api:8001/search
+    ports:
+      - "8002:8000"
+    healthcheck: *api-healthcheck
+    volumes:
+      - ./e-com-service:/app
+    depends_on:
+      base-image:
+        condition: service_completed_successfully
+      ecom-postgres:
+        condition: service_healthy
+      search-api:
+        condition: service_healthy
+
+  api-gateway:
+    <<: *mysql-service
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: api-gateway
+    environment:
+      DB_HOST: mysql-db
+      DB_NAME: api_gateway_db
+    healthcheck: *api-healthcheck
+    volumes:
+      - ./api-gateway:/app
+    ports:
+      - "8000:8000"
+
+  product-service:
+    <<: *mysql-service
+    build:
+      context: ./product-service
+    container_name: product-service
+    environment:
+      DB_HOST: mysql-db
+      DB_NAME: product_db
+    volumes:
+      - ./product-service:/app
+    ports:
+      - "8003:8000"
+    healthcheck: *api-healthcheck
+
+  cart-service:
+    <<: *mysql-service
+    build:
+      context: ./cart-service
+    container_name: cart-service
+    environment:
+      DB_HOST: mysql-db
+      DB_NAME: cart_db
+      BOOK_SERVICE_URL: http://product-service:8000
+    healthcheck: *api-healthcheck
+
+  catalog-service:
+    <<: *mysql-service
+    build:
+      context: ./catalog-service
+    container_name: catalog-service
+    environment:
+      DB_HOST: mysql-db
+      DB_NAME: catalog_db
+    volumes:
+      - ./catalog-service:/app
+    ports:
+      - "8004:8000"
+    healthcheck: *api-healthcheck
+
+  comment-rate-service:
+    <<: *mysql-service
+    build:
+      context: ./comment-rate-service
+    container_name: comment-rate-service
+    environment:
+      DB_HOST: mysql-db
+      DB_NAME: comment_rate_db
+    healthcheck: *api-healthcheck
+
+  customer-service:
+    <<: *mysql-service
+    build:
+      context: ./customer-service
+    container_name: customer-service
+    environment:
+      DB_HOST: mysql-db
+      DB_NAME: customer_db
+    healthcheck: *api-healthcheck
+
+  manager-service:
+    <<: *mysql-service
+    build:
+      context: ./manager-service
+    container_name: manager-service
+    environment:
+      DB_HOST: mysql-db
+      DB_NAME: manager_db
+    healthcheck: *api-healthcheck
+
+  order-service:
+    <<: *mysql-service
+    build:
+      context: ./order-service
+    container_name: order-service
+    environment:
+      DB_HOST: mysql-db
+      DB_NAME: order_db
+      BOOK_SERVICE_URL: http://product-service:8000
+    healthcheck: *api-healthcheck
+
+  pay-service:
+    <<: *mysql-service
+    build:
+      context: ./pay-service
+    container_name: pay-service
+    environment:
+      DB_HOST: mysql-db
+      DB_NAME: pay_db
+    healthcheck: *api-healthcheck
+
+  ship-service:
+    <<: *mysql-service
+    build:
+      context: ./ship-service
+    container_name: ship-service
+    environment:
+      DB_HOST: mysql-db
+      DB_NAME: ship_db
+    healthcheck: *api-healthcheck
+
+  staff-service:
+    <<: *mysql-service
+    build:
+      context: ./staff-service
+    container_name: staff-service
+    environment:
+      DB_HOST: mysql-db
+      DB_NAME: staff_db
+    healthcheck: *api-healthcheck
+
+  storefront:
+    build:
+      context: ./storefront
+      dockerfile: Dockerfile
+    container_name: storefront
+    restart: unless-stopped
+    volumes:
+      - ./storefront:/app
+      - /app/node_modules
+    ports:
+      - "80:80"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+
+  admin-dashboard:
+    build:
+      context: ./admin-dashboard
+      dockerfile: Dockerfile
+    container_name: admin-dashboard
+    restart: unless-stopped
+    ports:
+      - "5174:80"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+
+volumes:
+  mysql_data:
+  ecom_postgres_data:
+  neo4j_data:
+  qdrant_data:

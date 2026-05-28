@@ -1,0 +1,31 @@
+# Web framework
+fastapi>=0.110.0
+uvicorn[standard]>=0.28.0
+httpx>=0.27.0
+python-multipart>=0.0.7
+
+# Data validation (kept for internal business logic)
+pydantic>=2.0,<3.0
+pydantic-settings>=2.2,<3.0
+python-dotenv>=1.0,<2.0
+
+# Database & Clients
+psycopg2-binary>=2.9,<3.0
+redis>=5.0.0
+qdrant-client>=1.8.0
+fastembed>=0.2.0
+
+# LLM / AI
+# LLM / AI
+langchain-core>=0.3,<0.4
+langchain-google-genai>=2.0,<3.0
+
+# OCR & Rerank Support
+opencv-python-headless<=4.9.0.80
+numpy>=1.20.0
+easyocr>=1.7.1
+sentence-transformers>=2.5.0
+
+# Testing
+pytest>=8.0,<9.0
+httpx>=0.27.0

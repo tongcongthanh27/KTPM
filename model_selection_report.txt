@@ -1,0 +1,13 @@
+BÁO CÁO ĐÁNH GIÁ MÔ HÌNH
+========================
+
+Dựa trên kết quả thử nghiệm với 500 người dùng và 8 hành vi,
+chúng tôi đã huấn luyện 3 kiến trúc mạng nơ-ron: RNN, LSTM và biLSTM.
+
+- RNN: Accuracy = 0.0800, Loss = 4.7987
+- LSTM: Accuracy = 0.0750, Loss = 4.2798
+- biLSTM: Accuracy = 0.0620, Loss = 5.0241
+
+KẾT LUẬN: Chọn RNN làm mô hình chính vì có độ chính xác cao nhất.
+Mô hình này có khả năng nắm bắt các phụ thuộc chuỗi (sequence dependencies)
+tốt hơn trong việc dự đoán sản phẩm tiếp theo mà người dùng quan tâm.

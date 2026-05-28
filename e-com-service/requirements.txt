@@ -1,0 +1,29 @@
+# Web framework
+django>=5.0,<6.0
+djangorestframework>=3.15,<4.0
+gunicorn>=22.0,<23.0
+
+# Core data and environment
+numpy<2
+pandas>=2.0,<3.0
+python-dotenv>=1.0,<2.0
+
+# KB build and embeddings
+langchain-google-genai>=2.0,<3.0
+langchain-text-splitters>=0.3,<1.0
+langgraph>=0.2,<1.0
+neo4j>=5.14.0
+langchain-neo4j
+langchain-openai
+
+# PostgreSQL vector store
+psycopg2-binary>=2.9,<3.0
+
+# Data validation (kept for internal business logic)
+pydantic>=2.0,<3.0
+
+# Optional but commonly used in this project
+faiss-cpu>=1.8,<2.0
+
+# Deep learning models
+tensorflow-cpu
